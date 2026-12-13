@@ -1,5 +1,5 @@
 // 서비스 워커: 설치 + 인터넷 없이도 열리게
-const CACHE = 'closet-v7';
+const CACHE = 'closet-v8';
 const ML_CACHE = 'closet-ml-v1'; // 분류 모델(약 14MB)은 한 번 받으면 계속 저장본 사용
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/favicon.png'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
