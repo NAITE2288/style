@@ -30,6 +30,7 @@ const C = {
   yellowSoft: "#FFF7C2",
   // 크림·아이보리
   cream: "#F7F2E4",
+  ivory: "#FDF7EB", // NAITE 로고 배경 아이보리
   creamSoft: "#CFDDD3",
   glass: "rgba(255,255,255,0.07)",
   glassLine: "rgba(255,255,255,0.14)",
@@ -722,28 +723,29 @@ export default function HealthManager() {
 function DashCard({ icon: Icon, label, children, highlight }) {
   return (
     <div
-      className="rounded-2xl p-4"
+      className="rounded-2xl p-4 relative overflow-hidden"
       style={{
-        background: C.glass,
-        border: `1px solid ${highlight ? C.yellow : C.glassLine}`,
-        boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
+        background: C.ivory,
+        border: `1px solid ${highlight ? C.yellow : "rgba(0,0,0,0.04)"}`,
+        boxShadow: highlight ? `0 0 0 2px ${C.yellow}, 0 8px 24px rgba(0,0,0,0.18)` : "0 8px 24px rgba(0,0,0,0.18)",
       }}
     >
       <div className="flex items-center gap-2 mb-3">
-        <span className="flex items-center justify-center rounded-full" style={{ width: 28, height: 28, background: C.leaf }}>
-          <Icon size={15} color={C.cream} strokeWidth={2} />
+        <span className="flex items-center justify-center rounded-full" style={{ width: 28, height: 28, background: C.forestMid }}>
+          <Icon size={15} color={C.yellow} strokeWidth={2} />
         </span>
-        <span style={{ color: C.creamSoft, fontSize: 13, fontWeight: 500 }}>{label}</span>
+        <span style={{ color: C.inkSoft, fontSize: 13, fontWeight: 700 }}>{label}</span>
       </div>
       {children}
     </div>
   );
 }
 
-const big = { fontSize: 30, fontWeight: 900, color: C.cream, letterSpacing: -0.5, lineHeight: 1.1 };
-const unit = { fontSize: 14, fontWeight: 500, color: C.creamSoft, marginLeft: 4 };
-const small = { fontSize: 12, color: C.creamSoft, marginTop: 6 };
-const chip = { display: "inline-block", fontSize: 11, padding: "2px 9px", borderRadius: 999, background: "rgba(255,255,255,0.12)", color: C.creamSoft, marginTop: 10 };
+const big = { fontSize: 30, fontWeight: 900, color: C.ink, letterSpacing: -0.5, lineHeight: 1.1 };
+const unit = { fontSize: 14, fontWeight: 500, color: C.inkSoft, marginLeft: 4 };
+const small = { fontSize: 12, color: C.inkSoft, marginTop: 6 };
+const chip = { display: "inline-block", fontSize: 11, padding: "2px 9px", borderRadius: 999, background: C.tealSoft, color: C.forestMid, fontWeight: 500, marginTop: 10 };
+const ddayStyle = { display: "inline-block", fontSize: 24, fontWeight: 500, fontFamily: "'IBM Plex Mono', monospace", color: C.forestDeep, background: C.yellow, padding: "2px 12px", borderRadius: 10, lineHeight: 1.3 };
 const dEmpty = (t) => <div style={{ ...small, fontSize: 13, padding: "10px 0" }}>{t}</div>;
 
 function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep, sync }) {
@@ -821,7 +823,7 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
         <DashCard icon={HeartPulse} label="다음 병원 진료" highlight={hD !== null && hD <= 7}>
           {nextHospital ? (
             <>
-              <div style={{ ...big, color: C.yellow, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 500 }}>{ddayLabel(hD)}</div>
+              <div style={ddayStyle}>{ddayLabel(hD)}</div>
               <div style={small}>
                 {nextHospital.hospitalName} · {nextHospital.nextVisit}
               </div>
@@ -834,7 +836,7 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
         <DashCard icon={ShieldCheck} label="다음 보험 갱신·납입" highlight={iD !== null && iD <= 14}>
           {nextInsurance ? (
             <>
-              <div style={{ ...big, color: C.yellow, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 500 }}>{ddayLabel(iD)}</div>
+              <div style={ddayStyle}>{ddayLabel(iD)}</div>
               <div style={small}>
                 {nextInsurance.company} · {nextInsurance.productName}
               </div>
