@@ -9,3 +9,4 @@
 
 ## 건강차트
 - 주소: https://naite2288.github.io/style/health/ (소스: health-src/)
+- 기록은 기기와 내 구글 드라이브(개인 앱스 스크립트)에만 저장됩니다. 설정: [health-src/설치안내.md](health-src/설치안내.md)

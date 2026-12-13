@@ -1,40 +1,63 @@
 /**
  * NAITE 건강차트 — health-manager.jsx  (단일 파일 React 컴포넌트)
  *
- * 실행 환경: 일반 웹(GitHub Pages, PWA). Vite로 빌드 (React + Tailwind + lucide-react + xlsx)
- * 저장소:   이 기기 브라우저 localStorage["health-data"] (JSON, 아티팩트 때와 같은 구조)
- * 데이터:   { exercise, diet, sleep, checkups, inbody, hospital, insurance }  (각 배열, 항목마다 id)
+ * 실행 환경: 일반 웹(GitHub Pages, PWA). Vite로 빌드 (React + Tailwind + lucide-react + xlsx[가져오기 전용])
+ * 저장소:   이 기기 localStorage["health-data"] + 구글 드라이브(개인 앱스 스크립트, apps-script/Code.gs)
+ *           입력·삭제할 때마다 드라이브와 합쳐 저장(항목 id 기준 합치기, 지운 항목은 deleted 목록으로 전달)
+ * 데이터:   { exercise, diet, sleep, checkups, inbody, hospital, insurance, deleted }  (각 배열, 항목마다 id)
+ * 색:       NAITE 채널 대표색 — 포레스트 그린 그라데이션 + 카카오 옐로우 포인트 + 크림 톤
  * 탭(8개):  대시보드 / 운동 / 식단 / 수면 / 인바디 / 건강검진 / 병원 진료 / 보장성보험
  *
  * 주의: Tailwind 대괄호 클래스(sm:w-[168px], text-[10px] 등)는 컴파일되지 않음 → 인라인 style 또는 FONT_IMPORT 안의 CSS 사용.
  * 자세한 내용은 인수인계_지침.md 참고.
  */
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import * as XLSX from "xlsx";
 import {
   Activity, Utensils, Stethoscope, ShieldCheck, LayoutDashboard,
-  Plus, Trash2, ChevronRight, Loader2, HeartPulse, Download, Upload, Moon, Scale, HelpCircle
+  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw
 } from "lucide-react";
 
-/* ---------- design tokens ---------- */
+/* ---------- design tokens (NAITE 채널 대표색) ---------- */
 const C = {
-  bg: "#EEF2EF",
-  paper: "#FFFFFF",
-  line: "#DCE3DE",
-  ink: "#16221D",
-  inkSoft: "#5C6F66",
-  teal: "#21625A",
-  tealSoft: "#DCEAE7",
+  // 포레스트 그린 (채널 배너 그라데이션에서 뽑은 색)
+  forestDeep: "#163626",
+  forest: "#1C4533",
+  forestMid: "#2A644B",
+  forestLight: "#337859",
+  leaf: "#41916C",
+  // 포인트 노랑 (카카오 옐로우)
+  yellow: "#FDE500",
+  yellowSoft: "#FFF7C2",
+  // 크림·아이보리
+  cream: "#F7F2E4",
+  creamSoft: "#CFDDD3",
+  glass: "rgba(255,255,255,0.07)",
+  glassLine: "rgba(255,255,255,0.14)",
+  // 입력 화면(크림 종이)
+  bg: "#1C4533",
+  paper: "#FBF8EF",
+  line: "#E6DFCC",
+  ink: "#17382A",
+  inkSoft: "#5F7469",
+  teal: "#2A644B",
+  tealSoft: "#E2EEE5",
   alert: "#B8442F",
-  alertSoft: "#F5E1DC",
-  brass: "#A9793B",
-  brassSoft: "#F1E5D2",
+  alertSoft: "#F6E2DC",
+  coral: "#FFB59E",
+  brass: "#9A7420",
+  brassSoft: "#F6ECCB",
 };
+const BG = "linear-gradient(155deg, #1C4533 0%, #2A644B 48%, #337859 70%, #183A2A 100%)";
+const SANS = "'Noto Sans KR', sans-serif";
 
 const FONT_IMPORT = `
-@import url('https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap');
 .nm-sidebar { width: 100%; }
-@media (min-width: 640px) { .nm-sidebar { width: 168px; flex-shrink: 0; } }
+@media (min-width: 640px) { .nm-sidebar { width: 184px; flex-shrink: 0; } }
+.nm-dash-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 640px) { .nm-dash-grid { grid-template-columns: 1fr 1fr; } }
+.nm-side-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.18); background: rgba(0,0,0,0.18); color: #F7F2E4; font-size: 12px; outline: none; }
+.nm-side-input::placeholder { color: rgba(247,242,228,0.45); }
 `;
 
 const STORAGE_KEY = "health-data";
@@ -73,7 +96,7 @@ function sleepHours(bedTime, wakeTime) {
   return Math.round((mins / 60) * 10) / 10;
 }
 
-/* ---------- excel export ---------- */
+/* ---------- 엑셀 시트 형식 (예전 앱에서 내보낸 파일 가져오기용) ---------- */
 
 const SHEET_MAPS = {
   운동기록: { key: "exercise", fields: { date: "날짜", type: "종류", duration: "시간(분)", calories: "칼로리(kcal)", steps: "걸음수", note: "메모" } },
@@ -84,35 +107,6 @@ const SHEET_MAPS = {
   병원진료: { key: "hospital", fields: { hospitalName: "병원명", department: "진료과", cycleMonths: "진료주기(개월)", lastVisit: "최근방문일", nextVisit: "다음방문예정일", memo: "메모" } },
   보장성보험: { key: "insurance", fields: { company: "보험사", productName: "상품명", type: "보험종류", premium: "월납입액(원)", paymentDay: "납입일", renewalDate: "다음갱신일", coverage: "보장내용" } },
 };
-
-function toRows(arr, fields) {
-  if (!arr || arr.length === 0) return [Object.fromEntries(Object.values(fields).map((h) => [h, ""]))];
-  return arr.map((item) => {
-    const row = {};
-    Object.entries(fields).forEach(([k, label]) => { row[label] = item[k] ?? ""; });
-    return row;
-  });
-}
-
-function exportToExcel(data) {
-  const wb = XLSX.utils.book_new();
-  Object.entries(SHEET_MAPS).forEach(([sheetName, { key, fields }]) => {
-    const rows = toRows(data[key], fields);
-    const ws = XLSX.utils.json_to_sheet(rows);
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  });
-  const stamp = todayStr().replace(/-/g, "");
-  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-  const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `건강기록_${stamp}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
 
 /* ---------- excel import (내보내기 형식 그대로) ---------- */
 
@@ -126,6 +120,7 @@ function cellText(v) {
 }
 
 async function readExcel(file) {
+  const XLSX = await import("xlsx"); // 가져올 때만 불러옴
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: "array", cellDates: true });
   const out = emptyData();
@@ -171,6 +166,63 @@ function mergeData(cur, inc) {
   return { next, added };
 }
 
+/* ---------- 구글 드라이브 동기화 ---------- */
+
+const DRIVE_URL = "health-drive-url";
+const DRIVE_KEY = "health-drive-key";
+const DATE_KEYS = ["exercise", "diet", "sleep", "checkups", "inbody"];
+const drv = {
+  get url() { return localStorage.getItem(DRIVE_URL) || ""; },
+  get key() { return localStorage.getItem(DRIVE_KEY) || ""; },
+  get on() { return !!(this.url && this.key); },
+};
+
+async function driveCall(op, body) {
+  let r;
+  try {
+    r = await fetch(drv.url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ op, key: drv.key, ...(body || {}) }),
+    });
+  } catch {
+    throw new Error("인터넷 연결을 확인해 주세요");
+  }
+  let j;
+  try { j = await r.json(); } catch { throw new Error("응답을 읽지 못했어요"); }
+  if (!j.ok) throw new Error(j.error === "key" ? "연결 키가 맞지 않아요" : j.error || "드라이브 오류");
+  return j;
+}
+
+const byDateDesc = (a, b) => String(b.date || "").localeCompare(String(a.date || ""));
+
+// 두 기기의 기록을 id 기준으로 합침. 지운 항목(deleted)은 양쪽에서 빠짐.
+function mergeSync(a, b) {
+  a = a || {}; b = b || {};
+  const deleted = Array.from(new Set([...(a.deleted || []), ...(b.deleted || [])])).slice(-2000);
+  const del = new Set(deleted);
+  const out = { ...emptyData(), deleted };
+  Object.keys(emptyData()).forEach((k) => {
+    const seen = new Set();
+    const arr = [];
+    [...(a[k] || []), ...(b[k] || [])].forEach((x) => {
+      if (!x || !x.id || del.has(x.id) || seen.has(x.id)) return;
+      seen.add(x.id);
+      arr.push(x);
+    });
+    if (DATE_KEYS.includes(k)) arr.sort(byDateDesc);
+    out[k] = arr;
+  });
+  return out;
+}
+
+const sameData = (a, b) =>
+  JSON.stringify([...Object.keys(emptyData()), "deleted"].map((k) => (a && a[k]) || [])) ===
+  JSON.stringify([...Object.keys(emptyData()), "deleted"].map((k) => (b && b[k]) || []));
+
+const countAll = (d) => Object.keys(emptyData()).reduce((n, k) => n + ((d && d[k]) || []).length, 0);
+const hhmm = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+
 function dday(dateStr) {
   if (!dateStr) return null;
   const today = new Date(todayStr());
@@ -188,13 +240,13 @@ function ddayLabel(diff) {
 
 /* ---------- generic pieces ---------- */
 
-function Pulse() {
+function Pulse({ color = C.teal }) {
   return (
-    <svg viewBox="0 0 400 40" className="w-full h-8" preserveAspectRatio="none">
+    <svg viewBox="0 0 400 40" className="w-full h-8 mt-3" preserveAspectRatio="none">
       <polyline
         points="0,20 60,20 80,20 95,4 110,36 125,20 145,20 160,20 175,10 190,30 205,20 400,20"
         fill="none"
-        stroke={C.teal}
+        stroke={color}
         strokeWidth="2"
         strokeLinejoin="round"
         strokeLinecap="round"
@@ -207,34 +259,24 @@ function TabButton({ active, onClick, icon: Icon, label, index }) {
   return (
     <button
       onClick={onClick}
-      className="flex items-center gap-2 px-3 py-2 sm:py-3 sm:px-4 rounded-md sm:rounded-l-md sm:rounded-r-none relative transition-colors shrink-0 whitespace-nowrap"
+      className="flex items-center gap-2 px-3 py-2 sm:py-2.5 sm:px-3 rounded-lg relative transition-colors shrink-0 whitespace-nowrap"
       style={{
-        background: active ? C.paper : "transparent",
-        color: active ? C.ink : C.inkSoft,
+        background: active ? "rgba(255,255,255,0.14)" : "transparent",
+        color: active ? C.cream : C.creamSoft,
       }}
     >
       <span
         className="hidden sm:inline tracking-widest"
-        style={{ fontFamily: "'IBM Plex Mono', monospace", color: active ? C.teal : C.inkSoft, fontSize: 10 }}
+        style={{ fontFamily: "'IBM Plex Mono', monospace", color: active ? C.yellow : "rgba(207,221,211,0.6)", fontSize: 10 }}
       >
         {index}
       </span>
-      <Icon size={17} strokeWidth={1.8} />
-      <span className="text-xs sm:text-sm" style={{ fontFamily: "'Noto Sans KR', sans-serif", fontWeight: active ? 700 : 500 }}>
+      <Icon size={17} strokeWidth={1.8} color={active ? C.yellow : C.creamSoft} />
+      <span className="text-xs sm:text-sm" style={{ fontFamily: SANS, fontWeight: active ? 700 : 500 }}>
         {label}
       </span>
-      {active && (
-        <span
-          className="hidden sm:block absolute right-0 top-0 bottom-0"
-          style={{ background: C.teal, width: 3 }}
-        />
-      )}
-      {active && (
-        <span
-          className="sm:hidden absolute left-0 right-0 bottom-0"
-          style={{ background: C.teal, height: 2 }}
-        />
-      )}
+      {active && <span className="hidden sm:block absolute left-0 top-2 bottom-2 rounded-full" style={{ background: C.yellow, width: 3 }} />}
+      {active && <span className="sm:hidden absolute left-3 right-3 bottom-0 rounded-full" style={{ background: C.yellow, height: 2 }} />}
     </button>
   );
 }
@@ -249,13 +291,13 @@ function Field({ label, children }) {
 }
 
 const inputCls = "px-2.5 py-1.5 rounded border text-sm outline-none focus:ring-1";
-const inputStyle = { borderColor: C.line, background: "#FCFDFC", fontFamily: "'Noto Sans KR', sans-serif" };
+const inputStyle = { borderColor: C.line, background: "#FFFFFF", fontFamily: "'Noto Sans KR', sans-serif" };
 
 function Card({ children, style }) {
   return (
     <div
-      className="rounded-lg border p-4"
-      style={{ borderColor: C.line, background: C.paper, ...style }}
+      className="rounded-2xl border p-4"
+      style={{ borderColor: C.line, background: "#FFFFFF", ...style }}
     >
       {children}
     </div>
@@ -279,7 +321,7 @@ function RowItem({ children, onDelete }) {
 function SectionHeader({ title, sub }) {
   return (
     <div className="mb-4">
-      <h2 style={{ fontFamily: "'Gowun Batang', serif", fontSize: 22, color: C.ink }}>{title}</h2>
+      <h2 style={{ fontFamily: SANS, fontWeight: 900, fontSize: 22, color: C.ink, letterSpacing: -0.4 }}>{title}</h2>
       {sub && <p className="text-xs mt-0.5" style={{ color: C.inkSoft, fontFamily: "'Noto Sans KR', sans-serif" }}>{sub}</p>}
     </div>
   );
@@ -301,29 +343,96 @@ export default function HealthManager() {
   const [tab, setTab] = useState("dashboard");
   const [saveErr, setSaveErr] = useState(false);
   const [notice, setNotice] = useState(null);
-  const [showHelp, setShowHelp] = useState(false);
+  const [panel, setPanel] = useState(null); // "drive" | "help" | null
+  const [sync, setSync] = useState({ on: drv.on, state: "idle", at: "", err: "" });
+  const [form, setForm] = useState({ url: "", key: "" });
   const fileRef = useRef(null);
+  const dataRef = useRef(data);
+  const syncing = useRef(false);
+  const again = useRef(false);
+  const timer = useRef(null);
 
-  useEffect(() => {
-    try {
-      const parsed = store.get();
-      if (parsed) setData({ ...emptyData(), ...parsed });
-    } catch (e) {
-      // 저장된 기록 없음 — 빈 상태로 시작
-    } finally {
-      setLoading(false);
-    }
-    // 브라우저가 저장 공간을 임의로 지우지 않게 요청
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  }, []);
-
-  const persist = (next) => {
-    setData(next);
+  const saveLocal = (next) => {
+    dataRef.current = next;
     try {
       setSaveErr(!store.set(next));
     } catch {
       setSaveErr(true);
     }
+  };
+
+  // 드라이브에서 받아 합친 뒤 다시 올림 (폰·PC 기록이 서로 합쳐짐)
+  const syncNow = async () => {
+    if (!drv.on) return null;
+    if (syncing.current) { again.current = true; return null; }
+    syncing.current = true;
+    setSync((s) => ({ ...s, on: true, state: "saving", err: "" }));
+    let result = null;
+    try {
+      const j = await driveCall("getData");
+      const remote = j.data && typeof j.data === "object" ? j.data : null;
+      const merged = mergeSync(dataRef.current, remote);
+      if (!remote || !sameData(merged, remote)) {
+        await driveCall("putData", { data: { app: "health", v: 2, savedAt: new Date().toISOString(), ...merged } });
+      }
+      setData((cur) => {
+        const next = mergeSync(cur, merged);
+        saveLocal(next);
+        return next;
+      });
+      result = { remote: countAll(remote), merged: countAll(merged) };
+      setSync({ on: true, state: "ok", at: hhmm(), err: "" });
+    } catch (e) {
+      setSync((s) => ({ ...s, on: drv.on, state: "err", err: e.message }));
+    } finally {
+      syncing.current = false;
+      if (again.current) { again.current = false; setTimeout(syncNow, 300); }
+    }
+    return result;
+  };
+
+  const scheduleSync = () => {
+    if (!drv.on) return;
+    clearTimeout(timer.current);
+    setSync((s) => ({ ...s, state: "saving" }));
+    timer.current = setTimeout(syncNow, 1200);
+  };
+
+  useEffect(() => {
+    try {
+      const parsed = store.get();
+      if (parsed) {
+        // 예전 기록 중 id 없는 항목에 id 붙인 뒤 정리
+        const base = { ...emptyData(), ...parsed };
+        Object.keys(emptyData()).forEach((k) => {
+          base[k] = (base[k] || []).map((x) => (x && x.id ? x : { id: uid(), ...x }));
+        });
+        const init = mergeSync(base, null);
+        dataRef.current = init;
+        setData(init);
+      }
+    } catch (e) {
+      // 저장된 기록 없음 — 빈 상태로 시작
+    } finally {
+      setLoading(false);
+    }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    if (drv.on) syncNow();
+    // 다른 기기에서 입력한 기록을 받아 오기: 앱으로 돌아올 때·인터넷이 다시 될 때
+    const onShow = () => { if (document.visibilityState === "visible") syncNow(); };
+    const onOnline = () => syncNow();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
+
+  const persist = (next) => {
+    setData(next);
+    saveLocal(next);
+    scheduleSync();
   };
 
   const onImport = async (e) => {
@@ -332,16 +441,62 @@ export default function HealthManager() {
     if (!file) return;
     try {
       const inc = await readExcel(file);
-      const { next, added } = mergeData(data, inc);
+      const { next, added } = mergeData(dataRef.current, inc);
+      DATE_KEYS.forEach((k) => next[k].sort(byDateDesc));
       persist(next);
-      setNotice({ ok: true, text: added ? `${added}건을 가져왔어요.` : "새로 추가할 기록이 없어요 (이미 다 있어요)." });
+      setNotice({ ok: true, text: added ? `${added}건을 가져왔어요.${drv.on ? " 드라이브에도 저장해요." : ""}` : "새로 추가할 기록이 없어요 (이미 다 있어요)." });
     } catch {
-      setNotice({ ok: false, text: "가져오지 못했어요. 이 앱(또는 예전 앱)에서 내보낸 엑셀 파일인지 확인해 주세요." });
+      setNotice({ ok: false, text: "가져오지 못했어요. 예전 건강차트에서 내보낸 엑셀 파일인지 확인해 주세요." });
     }
   };
 
-  const addItem = (key, item) => persist({ ...data, [key]: [{ id: uid(), ...item }, ...data[key]] });
-  const removeItem = (key, id) => persist({ ...data, [key]: data[key].filter((x) => x.id !== id) });
+  const connect = async () => {
+    const url = form.url.trim();
+    const key = form.key.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) {
+      return setNotice({ ok: false, text: "웹 앱 주소는 https://script.google.com/macros/s/…/exec 모양이에요." });
+    }
+    if (!key) return setNotice({ ok: false, text: "연결 키를 넣어 주세요." });
+    localStorage.setItem(DRIVE_URL, url);
+    localStorage.setItem(DRIVE_KEY, key);
+    setSync({ on: true, state: "saving", at: "", err: "" });
+    try {
+      await driveCall("ping");
+    } catch (e) {
+      localStorage.removeItem(DRIVE_URL);
+      localStorage.removeItem(DRIVE_KEY);
+      setSync({ on: false, state: "idle", at: "", err: "" });
+      return setNotice({ ok: false, text: "연결하지 못했어요: " + e.message });
+    }
+    const r = await syncNow();
+    setForm({ url: "", key: "" });
+    setPanel(null);
+    setNotice({
+      ok: !!r,
+      text: r
+        ? `구글 드라이브에 연결했어요. 이 기기 기록과 드라이브 기록을 합쳐 ${r.merged}건이 됐어요.`
+        : "연결은 됐지만 첫 저장이 안 됐어요. 잠시 뒤 「지금 동기화」를 눌러 주세요.",
+    });
+  };
+
+  const disconnect = () => {
+    localStorage.removeItem(DRIVE_URL);
+    localStorage.removeItem(DRIVE_KEY);
+    setSync({ on: false, state: "idle", at: "", err: "" });
+    setNotice({ ok: true, text: "연결을 끊었어요. 드라이브에 저장된 기록은 그대로 남아 있어요." });
+  };
+
+  const addItem = (key, item) => {
+    const arr = [{ id: uid(), ...item }, ...dataRef.current[key]];
+    if (DATE_KEYS.includes(key)) arr.sort(byDateDesc);
+    persist({ ...dataRef.current, [key]: arr });
+  };
+  const removeItem = (key, id) =>
+    persist({
+      ...dataRef.current,
+      [key]: dataRef.current[key].filter((x) => x.id !== id),
+      deleted: [...(dataRef.current.deleted || []), id].slice(-2000),
+    });
 
   const nextHospital = useMemo(() => {
     return [...data.hospital]
@@ -378,26 +533,46 @@ export default function HealthManager() {
 
   if (loading) {
     return (
-      <div className="w-full flex items-center justify-center" style={{ background: C.bg, height: 600 }}>
-        <Loader2 className="animate-spin" color={C.teal} />
+      <div className="w-full flex items-center justify-center" style={{ background: BG, height: "100vh" }}>
+        <Loader2 className="animate-spin" color={C.yellow} />
       </div>
     );
   }
 
+  const syncText = !sync.on
+    ? "드라이브 연결 전 · 이 기기에만 저장"
+    : sync.state === "saving"
+    ? "드라이브에 저장 중…"
+    : sync.state === "err"
+    ? `저장 대기 중 (${sync.err})`
+    : sync.at
+    ? `드라이브 저장됨 ${sync.at}`
+    : "드라이브 연결됨";
+  const syncColor = !sync.on ? C.creamSoft : sync.state === "err" ? C.coral : sync.state === "saving" ? C.creamSoft : C.yellow;
+  const sideBtn = {
+    borderColor: C.glassLine,
+    color: C.cream,
+    background: C.glass,
+    fontFamily: SANS,
+  };
+
   return (
-    <div className="w-full flex flex-col sm:flex-row" style={{ background: C.bg, minHeight: "100vh" }}>
+    <div className="w-full flex flex-col sm:flex-row" style={{ background: BG, minHeight: "100vh", fontFamily: SANS }}>
       <style>{FONT_IMPORT}</style>
 
       {/* sidebar */}
       <div className="nm-sidebar shrink-0 flex flex-col sm:pt-6 pt-3">
-        <div className="px-4 pb-3 sm:pb-5 flex sm:block items-baseline gap-2">
-          <div style={{ fontFamily: "'Gowun Batang', serif", fontSize: 18, color: C.ink }}>NAITE 건강차트</div>
-          <div className="sm:mt-0.5" style={{ color: C.inkSoft, fontFamily: "'IBM Plex Mono', monospace", fontSize: 11 }}>
+        <div className="px-4 pb-3 sm:pb-5 flex sm:block items-center gap-2">
+          <span className="inline-block rounded-full px-2 py-0.5" style={{ background: C.yellow, color: C.forestDeep, fontSize: 10, fontWeight: 900, letterSpacing: 0.5 }}>
+            NAITE
+          </span>
+          <div className="sm:mt-1.5" style={{ fontSize: 18, fontWeight: 900, color: C.cream, letterSpacing: -0.3 }}>건강차트</div>
+          <div className="sm:mt-0.5 ml-auto sm:ml-0" style={{ color: C.creamSoft, fontFamily: "'IBM Plex Mono', monospace", fontSize: 11 }}>
             {todayStr()}
           </div>
         </div>
 
-        <div className="flex sm:flex-col flex-row gap-1 overflow-x-auto sm:overflow-visible px-2 sm:px-0 pb-1 sm:pb-0">
+        <div className="flex sm:flex-col flex-row gap-1 overflow-x-auto sm:overflow-visible px-2 pb-1 sm:pb-0">
           {nav.map((n, i) => (
             <TabButton
               key={n.key}
@@ -410,59 +585,113 @@ export default function HealthManager() {
           ))}
         </div>
 
+        {/* 드라이브 상태 */}
         <button
-          onClick={() => exportToExcel(data)}
-          className="mt-2 sm:mt-4 mx-2 sm:mx-3 flex items-center justify-center gap-1.5 text-xs px-2.5 py-2 rounded-md border shrink-0"
-          style={{ borderColor: C.line, color: C.teal, fontFamily: "'Noto Sans KR', sans-serif" }}
+          onClick={() => setPanel(panel === "drive" ? null : "drive")}
+          className="mt-2 sm:mt-4 mx-2 sm:mx-3 flex items-center gap-1.5 text-xs px-2.5 py-2 rounded-lg border shrink-0 text-left"
+          style={sideBtn}
         >
-          <Download size={13} /> 엑셀로 내보내기
+          {sync.on ? (
+            sync.state === "saving" ? <RefreshCw size={13} className="animate-spin" color={C.yellow} /> : <Cloud size={13} color={syncColor} />
+          ) : (
+            <CloudOff size={13} color={C.creamSoft} />
+          )}
+          <span style={{ color: syncColor, lineHeight: 1.4 }}>{syncText}</span>
         </button>
-        <button
-          onClick={() => fileRef.current && fileRef.current.click()}
-          className="mt-1.5 mx-2 sm:mx-3 flex items-center justify-center gap-1.5 text-xs px-2.5 py-2 rounded-md border shrink-0"
-          style={{ borderColor: C.line, color: C.teal, fontFamily: "'Noto Sans KR', sans-serif" }}
-        >
-          <Upload size={13} /> 엑셀 가져오기
-        </button>
-        <input ref={fileRef} type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={onImport} style={{ display: "none" }} />
-        <button
-          onClick={() => setShowHelp(!showHelp)}
-          className="mt-1.5 mx-2 sm:mx-3 flex items-center justify-center gap-1 text-xs px-2 py-1 shrink-0"
-          style={{ color: C.inkSoft, fontFamily: "'Noto Sans KR', sans-serif" }}
-        >
-          <HelpCircle size={12} /> 기록 옮기기·백업 안내
-        </button>
-        {showHelp && (
-          <div className="mt-1 mx-2 sm:mx-3 px-3 py-2 rounded text-xs" style={{ background: C.tealSoft, color: C.ink, lineHeight: 1.6, fontFamily: "'Noto Sans KR', sans-serif" }}>
-            <b>예전 앱 기록 옮기기</b><br />
-            1. 예전 건강차트(Claude 링크)에서 「엑셀로 내보내기」<br />
-            2. 여기서 「엑셀 가져오기」로 그 파일 선택<br />
-            같은 기록은 두 번 들어가지 않아요.<br /><br />
-            <b>보관</b><br />
-            기록은 이 기기(이 브라우저)에만 저장돼요. 폰과 PC는 서로 따로이니, 옮길 때도 엑셀로 내보내고 가져오세요. 가끔 내보내서 구글 드라이브에 올려 두면 안전해요.
+
+        {panel === "drive" && (
+          <div className="mt-1.5 mx-2 sm:mx-3 px-3 py-2.5 rounded-lg text-xs" style={{ background: "rgba(0,0,0,0.2)", color: C.cream, lineHeight: 1.6 }}>
+            {sync.on ? (
+              <>
+                <div>입력·삭제할 때마다 내 구글 드라이브 「건강차트」 폴더에 바로 저장돼요. 폰과 PC를 같은 주소·키로 연결하면 기록이 서로 합쳐져요.</div>
+                <div className="flex gap-1.5 mt-2">
+                  <button onClick={syncNow} className="flex-1 px-2 py-1.5 rounded-md" style={{ background: C.yellow, color: C.forestDeep, fontWeight: 700 }}>
+                    지금 동기화
+                  </button>
+                  <button onClick={disconnect} className="px-2 py-1.5 rounded-md border" style={{ borderColor: C.glassLine, color: C.creamSoft }}>
+                    연결 끊기
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ color: C.creamSoft }}>
+                  개인 구글 계정의 앱스 스크립트로 서버를 만든 뒤, 주소와 키를 넣어 주세요.{" "}
+                  <a href="https://github.com/NAITE2288/style/blob/main/health-src/설치안내.md" target="_blank" rel="noreferrer" style={{ color: C.yellow, textDecoration: "underline" }}>
+                    설정 순서 보기
+                  </a>
+                </div>
+                <input className="nm-side-input mt-2" placeholder="웹 앱 주소 (…/exec)" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
+                <input className="nm-side-input mt-1.5" placeholder="연결 키" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
+                <button
+                  onClick={connect}
+                  disabled={sync.state === "saving"}
+                  className="w-full mt-2 px-2 py-1.5 rounded-md"
+                  style={{ background: C.yellow, color: C.forestDeep, fontWeight: 700, opacity: sync.state === "saving" ? 0.6 : 1 }}
+                >
+                  {sync.state === "saving" ? "연결하는 중…" : "연결하기"}
+                </button>
+              </>
+            )}
           </div>
         )}
+
+        <button
+          onClick={() => setPanel(panel === "help" ? null : "help")}
+          className="mt-1.5 mx-2 sm:mx-3 flex items-center justify-center gap-1 text-xs px-2 py-1 shrink-0"
+          style={{ color: C.creamSoft }}
+        >
+          <HelpCircle size={12} /> 예전 기록 옮기기·도움말
+        </button>
+        {panel === "help" && (
+          <div className="mt-1 mx-2 sm:mx-3 px-3 py-2.5 rounded-lg text-xs" style={{ background: "rgba(0,0,0,0.2)", color: C.cream, lineHeight: 1.6 }}>
+            <b style={{ color: C.yellow }}>저장</b>
+            <br />
+            드라이브를 연결하면 입력하는 즉시 드라이브에 저장되고, 다른 기기에서 앱을 열면 자동으로 받아 와요. 드라이브 「건강차트/백업」 폴더에 날짜별 사본도 남아요.
+            <br />
+            <br />
+            <b style={{ color: C.yellow }}>예전 앱 기록 옮기기</b>
+            <br />
+            예전 건강차트(Claude 링크)에서 「엑셀로 내보내기」로 받은 파일을 아래에서 고르세요. 같은 기록은 두 번 들어가지 않아요.
+            <button
+              onClick={() => fileRef.current && fileRef.current.click()}
+              className="w-full mt-2 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border"
+              style={{ borderColor: C.glassLine, color: C.cream }}
+            >
+              <Upload size={13} /> 예전 기록 가져오기 (엑셀)
+            </button>
+          </div>
+        )}
+        <input ref={fileRef} type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={onImport} style={{ display: "none" }} />
+
         {notice && (
           <div
             onClick={() => setNotice(null)}
-            className="mt-2 mx-2 sm:mx-3 px-2 py-2 rounded"
-            style={{ background: notice.ok ? C.tealSoft : C.alertSoft, color: notice.ok ? C.teal : C.alert, fontSize: 12, cursor: "pointer" }}
+            className="mt-2 mx-2 sm:mx-3 px-2.5 py-2 rounded-lg"
+            style={{ background: notice.ok ? C.yellowSoft : C.alertSoft, color: notice.ok ? C.forestDeep : C.alert, fontSize: 12, cursor: "pointer", lineHeight: 1.5 }}
           >
             {notice.text}
           </div>
         )}
 
         {saveErr && (
-          <div className="mt-2 sm:mt-4 mx-2 sm:mx-3 px-2 py-2 rounded" style={{ background: C.alertSoft, color: C.alert, fontSize: 11 }}>
-            저장에 실패했어요. 브라우저 저장 공간을 확인해주세요.
+          <div className="mt-2 sm:mt-4 mx-2 sm:mx-3 px-2 py-2 rounded-lg" style={{ background: C.alertSoft, color: C.alert, fontSize: 11 }}>
+            이 기기에 저장하지 못했어요. 브라우저 저장 공간을 확인해주세요.
           </div>
         )}
       </div>
 
       {/* main */}
-      <div className="flex-1 p-4 sm:p-6 rounded-2xl sm:rounded-l-2xl sm:rounded-tr-none" style={{ background: C.paper, minHeight: "100vh" }}>
+      <div
+        className="flex-1 p-4 sm:p-7 rounded-t-3xl sm:rounded-tr-none sm:rounded-l-3xl mt-2 sm:mt-0"
+        style={
+          tab === "dashboard"
+            ? { background: "rgba(10,30,20,0.18)", minHeight: "100vh", borderLeft: `1px solid ${C.glassLine}` }
+            : { background: C.paper, minHeight: "100vh" }
+        }
+      >
         {tab === "dashboard" && (
-          <Dashboard data={data} nextHospital={nextHospital} nextInsurance={nextInsurance} weekExercise={weekExercise} weekSleep={weekSleep} />
+          <Dashboard data={data} nextHospital={nextHospital} nextInsurance={nextInsurance} weekExercise={weekExercise} weekSleep={weekSleep} sync={sync} />
         )}
         {tab === "exercise" && <ExerciseTab data={data.exercise} onAdd={(i) => addItem("exercise", i)} onRemove={(id) => removeItem("exercise", id)} />}
         {tab === "diet" && <DietTab data={data.diet} onAdd={(i) => addItem("diet", i)} onRemove={(id) => removeItem("diet", id)} />}
@@ -490,100 +719,130 @@ export default function HealthManager() {
 
 /* ---------- dashboard ---------- */
 
-function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep }) {
+function DashCard({ icon: Icon, label, children, highlight }) {
+  return (
+    <div
+      className="rounded-2xl p-4"
+      style={{
+        background: C.glass,
+        border: `1px solid ${highlight ? C.yellow : C.glassLine}`,
+        boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
+      }}
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <span className="flex items-center justify-center rounded-full" style={{ width: 28, height: 28, background: C.leaf }}>
+          <Icon size={15} color={C.cream} strokeWidth={2} />
+        </span>
+        <span style={{ color: C.creamSoft, fontSize: 13, fontWeight: 500 }}>{label}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+const big = { fontSize: 30, fontWeight: 900, color: C.cream, letterSpacing: -0.5, lineHeight: 1.1 };
+const unit = { fontSize: 14, fontWeight: 500, color: C.creamSoft, marginLeft: 4 };
+const small = { fontSize: 12, color: C.creamSoft, marginTop: 6 };
+const chip = { display: "inline-block", fontSize: 11, padding: "2px 9px", borderRadius: 999, background: "rgba(255,255,255,0.12)", color: C.creamSoft, marginTop: 10 };
+const dEmpty = (t) => <div style={{ ...small, fontSize: 13, padding: "10px 0" }}>{t}</div>;
+
+function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep, sync }) {
   const totalMin = weekExercise.reduce((s, e) => s + Number(e.duration || 0), 0);
   const totalKcal = weekExercise.reduce((s, e) => s + Number(e.calories || 0), 0);
   const lastCheckup = data.checkups[0];
+  const lastInbody = data.inbody[0];
   const avgSleep = weekSleep.length
     ? Math.round((weekSleep.reduce((s, x) => s + Number(x.duration || 0), 0) / weekSleep.length) * 10) / 10
     : null;
+  const hD = nextHospital ? dday(nextHospital.nextVisit) : null;
+  const iD = nextInsurance ? dday(nextInsurance.renewalDate) : null;
 
   return (
     <div>
-      <SectionHeader title="이번 주 바이탈" sub="최근 기록을 한눈에 확인해요" />
-      <Pulse />
+      <span className="inline-block rounded-full px-3 py-1" style={{ background: C.yellow, color: C.forestDeep, fontSize: 12, fontWeight: 900 }}>
+        이번 주 · WEEKLY
+      </span>
+      <h2 className="mt-3" style={{ fontSize: 26, fontWeight: 900, color: C.cream, letterSpacing: -0.5, lineHeight: 1.25 }}>
+        이번 주 바이탈
+      </h2>
+      <p className="mt-1" style={{ fontSize: 13, color: C.creamSoft }}>
+        최근 기록을 한눈에 확인해요{sync.on ? " · 구글 드라이브에 자동 저장 중" : ""}
+      </p>
+      <Pulse color={C.yellow} />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
-        <Card>
-          <div className="flex items-center gap-2 mb-2">
-            <Activity size={16} color={C.teal} />
-            <span className="text-xs" style={{ color: C.inkSoft }}>최근 7일 운동</span>
+      <div className="nm-dash-grid mt-4">
+        <DashCard icon={Activity} label="최근 7일 운동">
+          <div style={big}>
+            {weekExercise.length}
+            <span style={unit}>회</span>
           </div>
-          <div style={{ fontFamily: "'Gowun Batang', serif", fontSize: 26, color: C.ink }}>
-            {weekExercise.length}<span className="text-sm ml-1" style={{ color: C.inkSoft }}>회</span>
-          </div>
-          <div className="text-xs mt-1" style={{ color: C.inkSoft, fontFamily: "'IBM Plex Mono', monospace" }}>
+          <span style={chip}>
             {totalMin}분 · {totalKcal}kcal
-          </div>
-        </Card>
+          </span>
+        </DashCard>
 
-        <Card>
-          <div className="flex items-center gap-2 mb-2">
-            <Moon size={16} color={C.teal} />
-            <span className="text-xs" style={{ color: C.inkSoft }}>최근 7일 평균 수면</span>
-          </div>
+        <DashCard icon={Moon} label="최근 7일 평균 수면">
           {avgSleep !== null ? (
             <>
-              <div style={{ fontFamily: "'Gowun Batang', serif", fontSize: 26, color: C.ink }}>
-                {avgSleep}<span className="text-sm ml-1" style={{ color: C.inkSoft }}>시간</span>
+              <div style={big}>
+                {avgSleep}
+                <span style={unit}>시간</span>
               </div>
-              <div className="text-xs mt-1" style={{ color: C.inkSoft, fontFamily: "'IBM Plex Mono', monospace" }}>
-                최근 {weekSleep.length}일 기록
-              </div>
+              <span style={chip}>최근 {weekSleep.length}일 기록</span>
             </>
           ) : (
-            <EmptyState text="수면 기록을 추가해보세요" />
+            dEmpty("수면 기록을 추가해보세요")
           )}
-        </Card>
+        </DashCard>
 
-        <Card>
-          <div className="flex items-center gap-2 mb-2">
-            <Stethoscope size={16} color={C.teal} />
-            <span className="text-xs" style={{ color: C.inkSoft }}>최근 건강검진</span>
-          </div>
-          <div style={{ fontFamily: "'Gowun Batang', serif", fontSize: 18, color: C.ink }}>
-            {lastCheckup ? lastCheckup.date : "기록 없음"}
-          </div>
-          <div className="text-xs mt-1" style={{ color: C.inkSoft }}>{lastCheckup?.hospital || "검진 기록을 추가해보세요"}</div>
-        </Card>
+        <DashCard icon={Scale} label="최근 인바디">
+          {lastInbody ? (
+            <>
+              <div style={big}>
+                {lastInbody.weight || "—"}
+                <span style={unit}>kg</span>
+              </div>
+              <span style={chip}>
+                {lastInbody.date}
+                {lastInbody.bodyFat ? ` · 체지방 ${lastInbody.bodyFat}%` : ""}
+                {lastInbody.muscleMass ? ` · 골격근 ${lastInbody.muscleMass}kg` : ""}
+              </span>
+            </>
+          ) : (
+            dEmpty("인바디 기록을 추가해보세요")
+          )}
+        </DashCard>
 
-        <Card style={{ borderColor: nextHospital && dday(nextHospital.nextVisit) <= 7 ? C.alert : C.line }}>
-          <div className="flex items-center gap-2 mb-2">
-            <HeartPulse size={16} color={C.alert} />
-            <span className="text-xs" style={{ color: C.inkSoft }}>다음 병원 진료</span>
-          </div>
+        <DashCard icon={Stethoscope} label="최근 건강검진">
+          <div style={{ ...big, fontSize: 22 }}>{lastCheckup ? lastCheckup.date : "기록 없음"}</div>
+          <div style={small}>{lastCheckup?.hospital || "검진 기록을 추가해보세요"}</div>
+        </DashCard>
+
+        <DashCard icon={HeartPulse} label="다음 병원 진료" highlight={hD !== null && hD <= 7}>
           {nextHospital ? (
             <>
-              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 22, color: C.alert }}>
-                {ddayLabel(dday(nextHospital.nextVisit))}
-              </div>
-              <div className="text-xs mt-1" style={{ color: C.inkSoft }}>
+              <div style={{ ...big, color: C.yellow, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 500 }}>{ddayLabel(hD)}</div>
+              <div style={small}>
                 {nextHospital.hospitalName} · {nextHospital.nextVisit}
               </div>
             </>
           ) : (
-            <EmptyState text="예정된 진료가 없어요" />
+            dEmpty("예정된 진료가 없어요")
           )}
-        </Card>
+        </DashCard>
 
-        <Card style={{ borderColor: nextInsurance && dday(nextInsurance.renewalDate) <= 14 ? C.brass : C.line }}>
-          <div className="flex items-center gap-2 mb-2">
-            <ShieldCheck size={16} color={C.brass} />
-            <span className="text-xs" style={{ color: C.inkSoft }}>다음 보험 갱신·납입</span>
-          </div>
+        <DashCard icon={ShieldCheck} label="다음 보험 갱신·납입" highlight={iD !== null && iD <= 14}>
           {nextInsurance ? (
             <>
-              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 22, color: C.brass }}>
-                {ddayLabel(dday(nextInsurance.renewalDate))}
-              </div>
-              <div className="text-xs mt-1" style={{ color: C.inkSoft }}>
+              <div style={{ ...big, color: C.yellow, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 500 }}>{ddayLabel(iD)}</div>
+              <div style={small}>
                 {nextInsurance.company} · {nextInsurance.productName}
               </div>
             </>
           ) : (
-            <EmptyState text="등록된 보험이 없어요" />
+            dEmpty("등록된 보험이 없어요")
           )}
-        </Card>
+        </DashCard>
       </div>
     </div>
   );
