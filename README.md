@@ -8,5 +8,4 @@
 - 배경 지우기: U²-Net-p(Apache-2.0) + onnxruntime-web(MIT), 종류 인식: MobileNet v2 + TensorFlow.js(Apache-2.0). 모두 폰 안에서 실행됩니다.
 
 ## 건강차트
-- 주소: https://naite2288.github.io/style/health/ (소스: health-src/)
-- 기록은 기기와 내 구글 드라이브(개인 앱스 스크립트)에만 저장됩니다. 설정: [health-src/설치안내.md](health-src/설치안내.md)
+- 별도 저장소로 옮김: https://github.com/NAITE2288/health (주소 https://naite2288.github.io/health/). 옷장코디 설치 범위(/style/)와 겹치지 않게 하려고 분리했어요. 예전 /style/health/ 주소는 새 주소로 이동합니다.
