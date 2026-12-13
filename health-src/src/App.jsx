@@ -12,9 +12,10 @@
  * 자세한 내용은 인수인계_지침.md 참고.
  */
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { searchFoods } from "./foods.js";
 import {
   Activity, Utensils, Stethoscope, ShieldCheck, LayoutDashboard,
-  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw
+  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone
 } from "lucide-react";
 
 /* ---------- design tokens (NAITE 채널 대표색) ---------- */
@@ -224,6 +225,22 @@ const sameData = (a, b) =>
 const countAll = (d) => Object.keys(emptyData()).reduce((n, k) => n + ((d && d[k]) || []).length, 0);
 const hhmm = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
+const MEALS = ["아침", "점심", "저녁", "간식"];
+function guessMeal() {
+  const h = new Date().getHours();
+  return h < 10 ? "아침" : h < 15 ? "점심" : h < 21 ? "저녁" : "간식";
+}
+function dayCalories(list) {
+  const byMeal = {};
+  let total = 0;
+  list.forEach((d) => {
+    const k = Number(d.calories || 0);
+    total += k;
+    byMeal[d.meal] = (byMeal[d.meal] || 0) + k;
+  });
+  return { total, byMeal };
+}
+
 function dday(dateStr) {
   if (!dateStr) return null;
   const today = new Date(todayStr());
@@ -348,6 +365,10 @@ export default function HealthManager() {
   const [sync, setSync] = useState({ on: drv.on, state: "idle", at: "", err: "" });
   const [form, setForm] = useState({ url: "", key: "" });
   const fileRef = useRef(null);
+  const [canPrompt, setCanPrompt] = useState(() => !!window.__bip);
+  const [installed, setInstalled] = useState(
+    () => (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true
+  );
   const dataRef = useRef(data);
   const syncing = useRef(false);
   const again = useRef(false);
@@ -422,10 +443,16 @@ export default function HealthManager() {
     // 다른 기기에서 입력한 기록을 받아 오기: 앱으로 돌아올 때·인터넷이 다시 될 때
     const onShow = () => { if (document.visibilityState === "visible") syncNow(); };
     const onOnline = () => syncNow();
+    const onBip = () => setCanPrompt(true);
+    const onInstalled = () => { setInstalled(true); setCanPrompt(false); window.__bip = null; };
+    window.addEventListener("bip-ready", onBip);
+    window.addEventListener("appinstalled", onInstalled);
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("online", onOnline);
     return () => {
       document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("bip-ready", onBip);
+      window.removeEventListener("appinstalled", onInstalled);
       window.removeEventListener("online", onOnline);
     };
   }, []);
@@ -478,6 +505,18 @@ export default function HealthManager() {
         ? `구글 드라이브에 연결했어요. 이 기기 기록과 드라이브 기록을 합쳐 ${r.merged}건이 됐어요.`
         : "연결은 됐지만 첫 저장이 안 됐어요. 잠시 뒤 「지금 동기화」를 눌러 주세요.",
     });
+  };
+
+  const install = async () => {
+    const e = window.__bip;
+    if (!e) return setPanel(panel === "install" ? null : "install");
+    e.prompt();
+    try {
+      const r = await e.userChoice;
+      if (r && r.outcome === "accepted") setNotice({ ok: true, text: "홈 화면에 「건강차트」 아이콘이 생겼어요." });
+    } catch {}
+    window.__bip = null;
+    setCanPrompt(false);
   };
 
   const disconnect = () => {
@@ -637,6 +676,27 @@ export default function HealthManager() {
           </div>
         )}
 
+        {!installed && (
+          <button
+            onClick={install}
+            className="mt-1.5 mx-2 sm:mx-3 flex items-center justify-center gap-1.5 text-xs px-2.5 py-2 rounded-lg shrink-0"
+            style={{ background: C.yellow, color: C.forestDeep, fontWeight: 700 }}
+          >
+            <Smartphone size={13} /> 홈 화면에 설치
+          </button>
+        )}
+        {panel === "install" && !canPrompt && (
+          <div className="mt-1.5 mx-2 sm:mx-3 px-3 py-2.5 rounded-lg text-xs" style={{ background: "rgba(0,0,0,0.2)", color: C.cream, lineHeight: 1.7 }}>
+            <b style={{ color: C.yellow }}>크롬</b>: 오른쪽 위 ⋮ → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b>
+            <br />
+            <b style={{ color: C.yellow }}>삼성 인터넷</b>: 아래 ≡ → <b>현재 페이지 추가</b> → <b>홈 화면</b>
+            <br />
+            <b style={{ color: C.yellow }}>PC 크롬</b>: 주소창 오른쪽 설치 아이콘(⊕)
+            <br />
+            홈 화면의 「건강차트」 아이콘으로 열면 앱처럼 전체 화면으로 열려요.
+          </div>
+        )}
+
         <button
           onClick={() => setPanel(panel === "help" ? null : "help")}
           className="mt-1.5 mx-2 sm:mx-3 flex items-center justify-center gap-1 text-xs px-2 py-1 shrink-0"
@@ -720,11 +780,12 @@ export default function HealthManager() {
 
 /* ---------- dashboard ---------- */
 
-function DashCard({ icon: Icon, label, children, highlight }) {
+function DashCard({ icon: Icon, label, children, highlight, wide }) {
   return (
     <div
       className="rounded-2xl p-4 relative overflow-hidden"
       style={{
+        gridColumn: wide ? "1 / -1" : undefined,
         background: C.ivory,
         border: `1px solid ${highlight ? C.yellow : "rgba(0,0,0,0.04)"}`,
         boxShadow: highlight ? `0 0 0 2px ${C.yellow}, 0 8px 24px rgba(0,0,0,0.18)` : "0 8px 24px rgba(0,0,0,0.18)",
@@ -757,6 +818,14 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
     ? Math.round((weekSleep.reduce((s, x) => s + Number(x.duration || 0), 0) / weekSleep.length) * 10) / 10
     : null;
   const hD = nextHospital ? dday(nextHospital.nextVisit) : null;
+  const today = dayCalories(data.diet.filter((d) => d.date === todayStr()));
+  const weekDiet = (() => {
+    const cutoff = Date.now() - 7 * 86400000;
+    const m = {};
+    data.diet.filter((d) => new Date(d.date).getTime() >= cutoff).forEach((d) => { m[d.date] = (m[d.date] || 0) + Number(d.calories || 0); });
+    const v = Object.values(m);
+    return v.length ? { avg: Math.round(v.reduce((a, b) => a + b, 0) / v.length), days: v.length } : null;
+  })();
   const iD = nextInsurance ? dday(nextInsurance.renewalDate) : null;
 
   return (
@@ -773,6 +842,25 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
       <Pulse color={C.yellow} />
 
       <div className="nm-dash-grid mt-4">
+        <DashCard icon={Utensils} label="오늘 먹은 열량" wide>
+          <div className="flex items-end gap-3 flex-wrap">
+            <div style={big}>
+              {today.total.toLocaleString()}
+              <span style={unit}>kcal</span>
+            </div>
+            <div className="flex gap-1.5 flex-wrap" style={{ paddingBottom: 2 }}>
+              {MEALS.map((m) => (
+                <span key={m} style={{ ...chip, marginTop: 0, opacity: today.byMeal[m] ? 1 : 0.45 }}>
+                  {m} {(today.byMeal[m] || 0).toLocaleString()}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div style={small}>
+            {weekDiet ? `최근 7일 하루 평균 ${weekDiet.avg.toLocaleString()}kcal (${weekDiet.days}일 기록)` : "식단 기록에서 음식을 고르면 자동으로 계산돼요"} · 추정치
+          </div>
+        </DashCard>
+
         <DashCard icon={Activity} label="최근 7일 운동">
           <div style={big}>
             {weekExercise.length}
@@ -902,50 +990,170 @@ function ExerciseTab({ data, onAdd, onRemove }) {
 /* ---------- diet ---------- */
 
 function DietTab({ data, onAdd, onRemove }) {
-  const [form, setForm] = useState({ date: todayStr(), meal: "아침", food: "", calories: "", note: "" });
+  const blank = () => ({ date: todayStr(), meal: guessMeal(), note: "" });
+  const [form, setForm] = useState(blank);
+  const [items, setItems] = useState([]);
+  const [q, setQ] = useState("");
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const hits = useMemo(() => searchFoods(q), [q]);
+  const total = Math.round(items.reduce((s, it) => s + Number(it.kcal || 0) * Number(it.qty || 0), 0));
+
+  const pick = (f) => {
+    setItems([...items, { name: f.name, unit: f.unit, kcal: f.kcal, qty: 1 }]);
+    setQ("");
+  };
+  const addCustom = () => {
+    const name = q.trim();
+    if (!name) return;
+    setItems([...items, { name, unit: "직접 입력", kcal: "", qty: 1, custom: true }]);
+    setQ("");
+  };
+  const upd = (i, patch) => setItems(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
+  const step = (i, d) => upd(i, { qty: Math.max(0.5, Math.round((Number(items[i].qty) + d) * 2) / 2) });
 
   const submit = () => {
-    if (!form.food) return;
-    onAdd(form);
-    setForm({ date: todayStr(), meal: "아침", food: "", calories: "", note: "" });
+    if (!items.length) return;
+    onAdd({
+      ...form,
+      food: items.map((it) => (Number(it.qty) === 1 ? it.name : `${it.name} ×${it.qty}`)).join(", "),
+      calories: String(total),
+      items: items.map(({ name, unit, kcal, qty }) => ({ name, unit, kcal: Number(kcal || 0), qty: Number(qty) })),
+    });
+    setItems([]);
+    setForm(blank());
   };
+
+  const days = useMemo(() => {
+    const m = new Map();
+    data.forEach((d) => {
+      if (!m.has(d.date)) m.set(d.date, []);
+      m.get(d.date).push(d);
+    });
+    return [...m.entries()];
+  }, [data]);
+
+  const qtyBtn = { width: 26, height: 26, borderRadius: 8, border: `1px solid ${C.line}`, background: "#fff", color: C.ink, fontWeight: 700 };
 
   return (
     <div>
-      <SectionHeader title="식단 기록" sub="끼니별로 무엇을 먹었는지 가볍게 기록해요" />
+      <SectionHeader title="식단 기록" sub="음식을 고르면 칼로리가 자동으로 계산돼요" />
       <Card>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <Field label="날짜"><input type="date" className={inputCls} style={inputStyle} value={form.date} onChange={set("date")} /></Field>
           <Field label="끼니">
             <select className={inputCls} style={inputStyle} value={form.meal} onChange={set("meal")}>
-              {["아침", "점심", "저녁", "간식"].map((m) => <option key={m}>{m}</option>)}
+              {MEALS.map((m) => <option key={m}>{m}</option>)}
             </select>
           </Field>
-          <Field label="칼로리(kcal)"><input type="number" className={inputCls} style={inputStyle} value={form.calories} onChange={set("calories")} /></Field>
-          <Field label="음식"><input className={inputCls} style={inputStyle} value={form.food} onChange={set("food")} /></Field>
+        </div>
+
+        <div className="mt-3 relative">
+          <Field label="음식 찾기 (예: 김치찌개, 현미밥 · 초성 ㄱㅊㅉㄱ도 돼요)">
+            <input
+              className={inputCls}
+              style={inputStyle}
+              placeholder="음식 이름을 입력하세요"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { hits.length ? pick(hits[0]) : addCustom(); } }}
+            />
+          </Field>
+          {q.trim() && (
+            <div className="mt-1 rounded-xl border overflow-hidden" style={{ borderColor: C.line, background: "#fff" }}>
+              {hits.map((f) => (
+                <button key={f.name} onClick={() => pick(f)} className="w-full flex items-center justify-between px-3 py-2 text-sm text-left" style={{ borderBottom: `1px solid ${C.line}` }}>
+                  <span style={{ color: C.ink, fontWeight: 500 }}>
+                    {f.name} <span style={{ color: C.inkSoft, fontSize: 12 }}>· {f.unit}</span>
+                  </span>
+                  <span style={{ color: C.forestMid, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}>{f.kcal}kcal</span>
+                </button>
+              ))}
+              <button onClick={addCustom} className="w-full px-3 py-2 text-sm text-left" style={{ color: C.forestMid, background: C.tealSoft }}>
+                + 「{q.trim()}」 직접 넣기 (칼로리 직접 입력)
+              </button>
+            </div>
+          )}
+        </div>
+
+        {items.length > 0 && (
+          <div className="mt-3 rounded-xl" style={{ background: C.ivory, border: `1px solid ${C.line}` }}>
+            {items.map((it, i) => (
+              <div key={i} className="px-3 py-2 text-sm" style={{ borderBottom: `1px solid ${C.line}` }}>
+                <div className="flex items-center gap-2">
+                  <span className="flex-1 min-w-0 truncate" style={{ color: C.ink, fontWeight: 700 }}>{it.name}</span>
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: C.forestMid, fontWeight: 500 }}>
+                    {Math.round(Number(it.kcal || 0) * Number(it.qty))}kcal
+                  </span>
+                  <button onClick={() => setItems(items.filter((_, j) => j !== i))} style={{ color: C.alert, opacity: 0.6, padding: 2 }}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 mt-1">
+                  <span className="flex-1 flex items-center gap-1" style={{ color: C.inkSoft, fontSize: 12, whiteSpace: "nowrap" }}>
+                    {it.custom ? (
+                      <>
+                        1인분
+                        <input type="number" inputMode="numeric" placeholder="kcal" value={it.kcal} onChange={(e) => upd(i, { kcal: e.target.value })} className="px-1.5 py-0.5 rounded border" style={{ width: 72, borderColor: C.line, background: "#fff" }} />
+                        kcal
+                      </>
+                    ) : (
+                      `${it.unit} · ${it.kcal}kcal`
+                    )}
+                  </span>
+                  <button style={qtyBtn} onClick={() => step(i, -0.5)}>−</button>
+                  <span style={{ minWidth: 30, textAlign: "center", fontFamily: "'IBM Plex Mono', monospace", color: C.ink }}>{it.qty}</span>
+                  <button style={qtyBtn} onClick={() => step(i, 0.5)}>+</button>
+                </div>
+              </div>
+            ))}
+            <div className="flex items-center justify-between px-3 py-2.5">
+              <span style={{ color: C.inkSoft, fontSize: 13 }}>{form.meal} 합계</span>
+              <span style={{ fontSize: 20, fontWeight: 900, color: C.ink }}>{total.toLocaleString()}<span style={{ fontSize: 13, color: C.inkSoft, marginLeft: 3 }}>kcal</span></span>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-3">
           <Field label="메모"><input className={inputCls} style={inputStyle} value={form.note} onChange={set("note")} /></Field>
         </div>
-        <button onClick={submit} className="mt-3 flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md text-white" style={{ background: C.teal }}>
-          <Plus size={14} /> 기록 추가
-        </button>
+        <div className="mt-3 flex items-center gap-3 flex-wrap">
+          <button onClick={submit} disabled={!items.length} className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md text-white" style={{ background: C.teal, opacity: items.length ? 1 : 0.45 }}>
+            <Plus size={14} /> 기록 추가
+          </button>
+          <span style={{ color: C.inkSoft, fontSize: 11 }}>칼로리는 1인분 기준 추정치예요. 먹은 양에 맞게 − + 로 조절하세요.</span>
+        </div>
       </Card>
 
       <div className="mt-4">
         {data.length === 0 ? (
           <EmptyState text="아직 식단 기록이 없어요" />
         ) : (
-          data.map((d) => (
-            <RowItem key={d.id} onDelete={() => onRemove(d.id)}>
-              <div className="flex items-center gap-3 text-sm">
-                <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: C.inkSoft, fontSize: 12 }}>{d.date}</span>
-                <span className="px-1.5 py-0.5 rounded text-xs" style={{ background: C.tealSoft, color: C.teal }}>{d.meal}</span>
-                <span style={{ fontWeight: 700, color: C.ink }}>{d.food}</span>
-                <span style={{ color: C.inkSoft }}>{d.calories}kcal</span>
-                {d.note && <span style={{ color: C.inkSoft }} className="truncate">— {d.note}</span>}
+          days.map(([date, list]) => {
+            const t = dayCalories(list);
+            return (
+              <div key={date} className="mb-3">
+                <div className="flex items-center gap-2 flex-wrap px-1 py-1.5">
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: C.ink, fontSize: 13, fontWeight: 500 }}>{date}</span>
+                  <span className="px-2 py-0.5 rounded-full" style={{ background: C.yellow, color: C.forestDeep, fontSize: 12, fontWeight: 700 }}>
+                    하루 {t.total.toLocaleString()}kcal
+                  </span>
+                  <span style={{ color: C.inkSoft, fontSize: 12 }}>
+                    {MEALS.filter((m) => t.byMeal[m]).map((m) => `${m} ${t.byMeal[m].toLocaleString()}`).join(" · ")}
+                  </span>
+                </div>
+                {list.map((d) => (
+                  <RowItem key={d.id} onDelete={() => onRemove(d.id)}>
+                    <div className="flex items-center gap-3 text-sm">
+                      <span className="px-1.5 py-0.5 rounded text-xs shrink-0" style={{ background: C.tealSoft, color: C.teal }}>{d.meal}</span>
+                      <span style={{ fontWeight: 700, color: C.ink }} className="truncate">{d.food}</span>
+                      <span style={{ color: C.inkSoft }} className="shrink-0">{d.calories || 0}kcal</span>
+                      {d.note && <span style={{ color: C.inkSoft }} className="truncate">— {d.note}</span>}
+                    </div>
+                  </RowItem>
+                ))}
               </div>
-            </RowItem>
-          ))
+            );
+          })
         )}
       </div>
     </div>
